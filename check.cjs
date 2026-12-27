@@ -52,15 +52,17 @@ function inspect(file, expectedHash) {
   return { packed, outside }
 }
 
-const source = inspect(sourcePath, 'ea28cb4eb13a45a7c5e19560c8000a8e320a3a5b9a373634ffef005c9f814691')
-const build = inspect(outputPath, 'e91a79e901cba7c5e56f9965bd2ace6f756572d34a5d608c5ce075f70f92e2ec')
+const source = inspect(sourcePath, '3ac5c2c812e8ad4c29328a696ff66351f6e5fcaa7ccab6255a9ef88300135458')
+const build = inspect(outputPath, '7b9234196307f79ce4182e6aa91861676dc3db6ed993df54f68afb692221998a')
 assert.deepEqual(build.outside, source.outside)
 assert.deepEqual([...build.packed.keys()], [...source.packed.keys()])
-const core = 'core/game/wegame.js', main = 'electron/main.js', preload = 'electron/preload.js', ui = 'dist/assets/main-CNdxH83d.js'
+const core = 'core/game/wegame.js', main = 'electron/main.js', preload = 'electron/preload.js', ui = 'dist/assets/main-DuCZEVkP.js'
 const changed = [...build.packed.keys()].filter(k => !build.packed.get(k).equals(source.packed.get(k)))
 assert.deepEqual(changed.sort(), [core, main, preload, ui].sort())
 const text = name => build.packed.get(name).toString('utf8')
-assert.equal(JSON.parse(text('package.json')).main, main)
+const manifest = JSON.parse(text('package.json'))
+assert.equal(manifest.version, '1.2.0')
+assert.equal(manifest.main, main)
 assert.ok(text('dist/index.html').includes(path.basename(ui)))
 
 function part(s, start, end) {
@@ -69,17 +71,63 @@ function part(s, start, end) {
   return s.slice(i, j)
 }
 
+const src = text(ui)
+const provider = part(src, 'ps=p.useCallback(async()=>{if(!(!Ce||typeof Ce.launchWeGame', ';return s.jsx(Mh.Provider')
+const overview = part(src, 'function oc({status:e,onElevate:t,hint:n})', 'function Fs({code:e,')
+const clientContext = part(src, '{gameInfo:f,gameBusy:y,onLaunchWeGame:x', ',[g,k]=')
+const disconnected = part(src, 'if(V==="disconnected"){', 'if(V==="lobby"||V==="searching"||V==="found"){')
+const p = { useCallback: fn => fn, useMemo: fn => fn(), useState: v => [v, () => {}] }
+const jsx = (tag, props) => ({ tag, props })
+const offline = { state: 'disconnected', connected: false, clientRunning: false, elevated: true }
+
+function render(context, status = offline) {
+  const env = {
+    p, s: { jsx, jsxs: jsx }, rc: () => context, pd: 'icon', _h: 'warning', Ah: 'selector',
+    status, V: 'disconnected', i: status, e: {}, N: false, v: false, de() {}, P() {},
+  }
+  return [
+    vm.runInNewContext(overview + ';oc({status,onElevate:de})', env),
+    vm.runInNewContext(`(()=>{const ${clientContext};${disconnected}})()`, env),
+  ].map(view => {
+    const buttons = []
+    let selector = false
+    function walk(node) {
+      if (Array.isArray(node)) return node.forEach(walk)
+      if (!node?.props) return
+      if (node.tag === 'button') buttons.push(node.props)
+      if (node.tag === 'selector') selector = true
+      walk(node.props.children)
+    }
+    walk(view)
+    return { buttons, selector }
+  })
+}
+
+function label({ children }) {
+  return [children].flat().filter(v => typeof v === 'string').join('').trim()
+}
+
+const drive = 'Z:\\'
+const root = path.win32.join(drive, 'WeGameApps', '英雄联盟')
+const filesAt = base => [base + '\\Launcher\\Client.exe', base + '\\LeagueClient\\LeagueClient.exe']
+const fakeFs = files => ({ existsSync: p => p === drive, statSync: p => ({ isFile: () => files.includes(p) }) })
+
+function checkTarget(script, base) {
+  const dir = base.replaceAll("'", "''") + '\\Launcher'
+  assert.ok(script.includes(`Get-AuthenticodeSignature -LiteralPath '${dir}\\Client.exe'`))
+  assert.match(script, /Get-AuthenticodeSignature.*Status -ne 'Valid'.*Tencent Technology.*throw.*Start-Process/)
+  assert.ok(script.includes(`Start-Process -FilePath '${dir}\\Client.exe' -WorkingDirectory '${dir}' -Verb RunAs`))
+  assert.doesNotMatch(script, /wegame\.exe|WeGameLauncher|ArgumentList/i)
+}
+
 async function simulate() {
-  const calls = [], messages = [], handlers = {}, busy = []
-  const drive = 'Z:\\'
-  const root = path.win32.join(drive, 'WeGameApps', '英雄联盟')
-  const fakeWin = { quotePowerShell: vm.runInNewContext('(' + part(text('core/win/powershell.js'), 'function quotePowerShell', 'function runPowerShell') + ')') }
+  const calls = [], messages = [], handlers = {}, busy = [], ipc = []
+  const fakeWin = { quotePowerShell: vm.runInNewContext('(' + part(text('core/win/powershell.js'), 'function quotePowerShell', 'function errorMeta') + ')') }
   const module = { exports: {} }
   vm.runInNewContext(text(core), { module, process: { env: {} }, require: name => ({ 'node:path': path.win32, 'node:fs': {}, 'node:os': {}, 'node:child_process': {}, '../win/powershell': fakeWin })[name] })
   const options = {
-    fs: { existsSync: p => p === drive, statSync: p => ({ isFile: () => [root+'\\Launcher\\Client.exe', root+'\\LeagueClient\\LeagueClient.exe'].includes(p) }) },
-    commonPaths: () => [], queryHints: async () => ({ lol: root }),
-    runPowerShell: async s => { calls.push(s); return { ok: true, stdout: '123' } },
+    fs: fakeFs(filesAt(root)), commonPaths: () => [], queryHints: async () => ({}),
+    runPowerShell: async (script, opts) => { calls.push({ script, timeout: opts.timeout }); return { ok: true, stdout: '123' } },
   }
   const create = module.exports.createWeGameService
   const service = create(options)
@@ -88,46 +136,84 @@ async function simulate() {
   })
   let api
   vm.runInNewContext(text(preload), { require: () => ({
-    contextBridge: { exposeInMainWorld: (k, v) => { api = v } },
-    ipcRenderer: { invoke: async k => ({ ok: true, data: await handlers[k]() }) },
+    contextBridge: { exposeInMainWorld: (k, v) => { assert.equal(k, 'lol'); api = v } },
+    ipcRenderer: { invoke: async (k, ...args) => {
+      ipc.push([k, ...args])
+      if (k === 'app:chooseWeGamePath') return { ok: true, data: { canceled: true } }
+      if (k === 'app:launchWeGame') return { ok: true }
+      return { ok: true, data: await handlers[k](...args) }
+    } },
   }) })
-  const src = text(ui)
-  const o = { useCallback: fn => fn, useMemo: fn => fn(), useState: v => [v, () => {}] }
-  const context = vm.runInNewContext('const ' + part(src,'Me=o.useCallback(async()=>{if(!(!Ne||typeof Ne.launchWeGame', ';return e.jsx(nr.Provider') + ';et', {
-    o, Ne: api, re: false, me: {ok:false}, Ie: v => busy.push(v), V: v => messages.push(v),
+  assert.equal(typeof handlers['app:launchLeagueClient'], 'function')
+  const game = (ok, pending = false, bridge = api) => vm.runInNewContext(`const ${provider};ki`, {
+    p, Ce: bridge, pe: pending, Fe: { ok }, Ve() {}, Le: v => busy.push(v), ge: v => messages.push(v),
   })
-  const jsx = (tag, props) => ({tag, props})
-  const status = {state:'disconnected', connected:false, clientRunning:false, elevated:true}
   for (const ok of [false, true]) {
-    const game = { ...context, gameInfo: {ok} }
-    const env = {o, e:{jsx,jsxs:jsx}, ii:()=>game, $n:'icon', Oc:'warning', n:status, v:false, me:()=>{}, status}
-    const overview = vm.runInNewContext(part(src, 'function ts({status:', 'function ') + ';ts({status})', env)
-    const client = vm.runInNewContext('(()=>{const ' + part(src, '{gameInfo:u,gameBusy:p,onLaunchWeGame:h', ',[x,f]=') + ';' + part(src, 'const q=!!(n&&n.needsElevation),ce=', 'if(Oe==="lobby")') + ')()', env)
-    for (const view of [overview, client]) {
-      const buttons = []
-      function walk(node) {
-        if (Array.isArray(node)) return node.forEach(walk)
-        if (!node?.props) return
-        if (node.tag === 'button') buttons.push(node.props)
-        walk(node.props.children)
+    for (const pending of [false, true]) {
+      const context = game(ok, pending)
+      for (const { buttons } of render(context)) {
+        assert.deepEqual(buttons.map(label), ['直接启动客户端', ok ? '启动 WeGame' : '选择 WeGame 位置'])
+        assert.equal(buttons[0].onClick, context.onLaunchLeagueClient)
+        assert.equal(buttons[1].onClick, ok ? context.onLaunchWeGame : context.onChooseWeGamePath)
+        assert.deepEqual(buttons.map(b => b.disabled), [pending, pending])
+        await buttons[0].onClick()
+        if (pending) {
+          assert.deepEqual(ipc, [])
+          assert.deepEqual(busy, [])
+          continue
+        }
+        assert.deepEqual(ipc.splice(0), [['app:launchLeagueClient']])
+        assert.deepEqual(busy.splice(0), [true, false])
+        assert.match(messages.pop(), /已请求直接启动/)
+        await buttons[1].onClick()
+        assert.deepEqual(ipc.splice(0), [ok ? ['app:launchWeGame', undefined] : ['app:chooseWeGamePath']])
+        assert.deepEqual(busy.splice(0), [true, false])
+        if (ok) assert.match(messages.pop(), /已请求启动 WeGame/)
+        assert.deepEqual(messages, [])
       }
-      walk(view)
-      assert.equal(buttons[0].onClick, context.onLaunchLeagueClient)
-      assert.equal(buttons[0].disabled, false)
-      assert.equal(buttons[1].onClick, ok ? context.onLaunchWeGame : context.onChooseWeGamePath)
-      await buttons[0].onClick()
     }
   }
   assert.equal(calls.length, 4)
-  for (const script of calls) {
-    assert.ok(script.includes("Start-Process -FilePath '" + root + "\\Launcher\\Client.exe' -WorkingDirectory '" + root + "\\Launcher' -Verb RunAs"))
-    assert.match(script, /Get-AuthenticodeSignature.*Tencent Technology.*Start-Process/)
-    assert.doesNotMatch(script, /wegame\.exe|WeGameLauncher|ArgumentList/i)
+  for (const { script, timeout } of calls.splice(0)) {
+    checkTarget(script, root)
+    assert.equal(timeout, 60000)
   }
-  assert.ok(messages.length === 4 && messages.every(s => s.includes('已请求直接启动')))
-  assert.deepEqual(busy, [true,false,true,false,true,false,true,false])
-  await assert.rejects(create({...options, fs: {existsSync:()=>false,statSync:()=>null}}).launchLeagueClient(), {code:'LEAGUE_CLIENT_NOT_FOUND'})
-  await assert.rejects(create({...options, queryHints:async()=>({}), runPowerShell:async()=>({ok:false,stderr:'cancelled'})}).launchLeagueClient(), {code:'LEAGUE_CLIENT_LAUNCH_FAILED'})
-  console.log('PASS: both views with/without WeGame, bridge and target, missing files, UAC failure; no launch')
+
+  const context = game(true)
+  const launch = [context.onLaunchLeagueClient, context.onLaunchWeGame, context.onChooseWeGamePath]
+  for (const state of [{ state: 'connecting' }, { clientRunning: true }, { needsElevation: true },
+    { clients: [{ pid: 1 }, { pid: 2 }] }, { code: 'PROCESS_PROBE_FAILED', error: 'probe failed' }]) {
+    for (const { buttons, selector } of render(context, { ...offline, ...state })) {
+      assert.ok(!buttons.some(b => launch.includes(b.onClick)), JSON.stringify(state))
+      assert.equal(selector, !!state.clients)
+      if (state.needsElevation) assert.match(label(buttons[0]), /管理员.*重启/)
+      if (state.error) assert.equal(label(buttons[0]), '复制错误信息')
+    }
+  }
+  const [, steps] = render(context, { ...offline, elevated: false })
+  assert.deepEqual(steps.buttons.map(label), ['以管理员权限重启', '直接启动客户端', '启动 WeGame'])
+  for (const launchLeagueClient of [async () => ({ ok: false, error: 'cancelled' }), async () => { throw new Error('cancelled') }]) {
+    await game(true, false, { launchLeagueClient }).onLaunchLeagueClient()
+    assert.deepEqual(messages.splice(0), ['cancelled'])
+    assert.deepEqual(busy.splice(0), [true, false])
+  }
+
+  // An explicit install or a verified launcher directory takes priority over drive scanning.
+  const custom = "X:\\Games O'Brien\\英雄联盟"
+  const launcher = custom + '\\WeGameLauncher\\launcher.exe'
+  const fs = fakeFs([...filesAt(custom), launcher, ...filesAt(root)])
+  for (const hints of [{ lol: custom }, { wegameIcon: launcher }]) {
+    const result = await create({ ...options, fs, queryHints: async () => hints }).launchLeagueClient()
+    assert.equal(result.executablePath, filesAt(custom)[0])
+    assert.equal(result.elevated, true)
+    checkTarget(calls.pop().script, custom)
+  }
+  for (const files of [[], ...filesAt(root).map(file => [file])]) {
+    await assert.rejects(create({ ...options, fs: fakeFs(files) }).launchLeagueClient(), { code: 'LEAGUE_CLIENT_NOT_FOUND' })
+  }
+  assert.deepEqual(calls, [])
+  const denied = create({ ...options, runPowerShell: async () => ({ ok: false, stderr: 'cancelled' }) })
+  await assert.rejects(denied.launchLeagueClient(), { code: 'LEAGUE_CLIENT_LAUNCH_FAILED', message: /cancelled/ })
+  console.log('PASS: 1.2.0 views, busy and connection states, IPC, paths, missing files, UAC failure; no launch')
 }
 simulate().catch(e=>{console.error(e);process.exitCode=1})

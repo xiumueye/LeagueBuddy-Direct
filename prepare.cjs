@@ -9,7 +9,7 @@ if (process.argv.length !== 4 || !sourcePath || !outputPath) {
   console.error('Usage: node prepare.cjs <original.asar> <output.asar>')
   process.exit(2)
 }
-const expectedSourceHash = 'EA28CB4EB13A45A7C5E19560C8000A8E320A3A5B9A373634FFEF005C9F814691'
+const expectedSourceHash = '3AC5C2C812E8AD4C29328A696FF66351F6E5FCAA7CCAB6255A9EF88300135458'
 
 function sha256(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex')
@@ -197,57 +197,63 @@ function patchPreload(source) {
 function patchRenderer(source) {
   source = replaceOnce(
     source,
-    'const nr=o.createContext({gameInfo:null,gameBusy:!1,onLaunchWeGame:async()=>{},onChooseWeGamePath:async()=>{},onRefreshGameInfo:async()=>{}});',
-    'const nr=o.createContext({gameInfo:null,gameBusy:!1,onLaunchWeGame:async()=>{},onLaunchLeagueClient:async()=>{},onChooseWeGamePath:async()=>{},onRefreshGameInfo:async()=>{}});',
+    'gameBusy:!1,onLaunchWeGame:async()=>{},onChooseWeGamePath:',
+    'gameBusy:!1,onLaunchWeGame:async()=>{},onLaunchLeagueClient:async()=>{},onChooseWeGamePath:',
     'renderer default context'
   )
+  for (const context of [
+    'gameInfo:o,gameBusy:c,onLaunchWeGame:d,onChooseWeGamePath:u',
+    'gameInfo:f,gameBusy:y,onLaunchWeGame:x,onChooseWeGamePath:b',
+  ]) {
+    source = replaceOnce(source, context + '}=rc()', context + ',onLaunchLeagueClient:launchLeagueClient}=rc()', 'launch context')
+  }
+
+  // The shared disconnected panel and the client page use separate layouts in 1.2.0.
+  source = replaceOnce(source, 'N=!h&&!m&&!x&&k.length>1,j=',
+    'N=!h&&!m&&!x&&k.length>1,canLaunch=y&&!N&&!e.connected,j=', 'connection status')
+  source = replaceOnce(source, 'y?s.jsxs("ol",{className:"nc-steps"', 'canLaunch?s.jsxs("ol",{className:"nc-steps"', 'connection steps visibility')
   source = replaceOnce(
     source,
-    '{gameInfo:l,gameBusy:r,onLaunchWeGame:c,onChooseWeGamePath:m}=ii()',
-    '{gameInfo:l,gameBusy:r,onLaunchWeGame:c,onChooseWeGamePath:m,onLaunchLeagueClient:launchLeagueClient}=ii()',
-    'connection card context'
-  )
-  source = replaceOnce(
-    source,
-    'children:f?"还没有找到 WeGame，点击下方「选择 WeGame 位置」手动指定 wegame.exe":"点击下方「启动 WeGame」，或者手动打开 WeGame"',
-    'children:f?"未检测到 WeGame；可直接启动客户端，或选择 WeGame 位置":"可直接启动客户端跳过 WeGame，也可启动 WeGame"',
+    'children:v?"还没有找到 WeGame，点击下方「选择 WeGame 位置」手动指定 wegame.exe":"点击下方「启动 WeGame」，或者手动打开 WeGame"',
+    'children:v?"未检测到 WeGame，可直接启动客户端或选择 WeGame 位置":"选择「直接启动客户端」或「启动 WeGame」"',
     'connection steps'
   )
-  source = replaceOnce(
-    source,
-    '["在 WeGame 中启动并登录英雄联盟，停在",e.jsx("b",{children:"大厅界面"})]',
-    '["启动客户端并登录英雄联盟，停在",e.jsx("b",{children:"大厅界面"})]',
-    'connection step 2'
-  )
-  source = replaceOnce(
-    source,
-    '点击下方按钮启动 WeGame，登录英雄联盟后会自动连接。',
-    '可点击「直接启动客户端」跳过 WeGame，登录英雄联盟后会自动连接。',
-    'connection description'
-  )
-  const oldAction = 'p?e.jsxs("button",{className:"btn primary nc-btn",onClick:c,disabled:r,children:[r?e.jsx("span",{className:"spin"}):e.jsx($n,{size:15})," ",r?"正在启动…":"启动 WeGame"]}):null,t&&t.code?'
-  const newAction = 'p?e.jsxs("button",{className:"btn ghost nc-btn",onClick:c,disabled:r,children:[e.jsx($n,{size:15})," 启动 WeGame"]}):null,t&&t.code?'
-  source = replaceOnce(source, oldAction, newAction, 'direct launch button')
-  source = replaceOnce(source, 'children:[d&&a?e.jsx("button",{className:"btn primary nc-btn",onClick:a,children:"以管理员身份重启"})',
-    'children:[p?e.jsxs("button",{className:"btn primary nc-btn",onClick:launchLeagueClient,disabled:r,children:[e.jsx($n,{size:15})," 直接启动客户端"]}):null,d&&a?e.jsx("button",{className:"btn primary nc-btn",onClick:a,children:"以管理员身份重启"})', 'overview actions')
-  source = replaceOnce(source, '{gameInfo:u,gameBusy:p,onLaunchWeGame:h,onChooseWeGamePath:y}=ii()',
-    '{gameInfo:u,gameBusy:p,onLaunchWeGame:h,onChooseWeGamePath:y,onLaunchLeagueClient:launchLeagueClient}=ii()', 'client context')
+  source = replaceOnce(source, '在 WeGame 中启动并登录英雄联盟，停在', '登录英雄联盟，停在', 'connection step 2')
+  source = replaceOnce(source, '点击下方按钮启动 WeGame，登录英雄联盟后会自动连接。', '登录英雄联盟并进入大厅后，LeagueBuddy 会自动连接。', 'connection description')
   source = replaceOnce(source,
-    'children:Ye?"还没有找到 WeGame，请先选择 WeGame 的位置，再通过它启动英雄联盟。":"通过 WeGame 启动英雄联盟并登录到大厅，连上后这里会自动进入房间。"',
-    'children:"登录英雄联盟并进入大厅后，这里会自动连接。"', 'client description')
-  source = replaceOnce(source, 'e.jsx("div",{className:"cl-step-actions",children:Ye?',
-    'e.jsxs("div",{className:"cl-step-actions",children:[e.jsxs("button",{type:"button",className:"cl-step-btn",disabled:p,onClick:launchLeagueClient,children:[e.jsx($n,{size:15}),"直接启动客户端"]}),Ye?', 'client direct action')
-  source = replaceOnce(source, 'disabled:p,onClick:h,children:p?"正在启动…":"启动客户端"})})',
-    'disabled:p,onClick:h,children:"启动 WeGame"})]})', 'client WeGame action')
+    'y&&v?s.jsxs("button",{className:"btn primary nc-btn",onClick:u,disabled:c,children:[c?s.jsx("span",{className:"spin"}):null," 选择 WeGame 位置"]}):y?s.jsxs("button",{className:"btn primary nc-btn",onClick:d,disabled:c,children:[c?s.jsx("span",{className:"spin"}):s.jsx(pd,{size:15})," ",c?"正在启动…":"启动 WeGame"]}):null',
+    'canLaunch?s.jsxs("button",{className:"btn primary nc-btn",onClick:launchLeagueClient,disabled:c,children:[s.jsx(pd,{size:15}),"直接启动客户端"]}):null,' +
+    'canLaunch?s.jsx("button",{className:"btn ghost nc-btn",onClick:v?u:d,disabled:c,children:v?"选择 WeGame 位置":"启动 WeGame"}):null',
+    'connection buttons')
+
+  source = replaceOnce(source, 'H=!!i&&!$e&&!i.connected&&!pe&&!C,ye=',
+    'H=!!i&&!$e&&!i.connected&&!pe&&!C&&!(Array.isArray(i.clients)&&i.clients.length>1),ye=', 'client status')
+  source = replaceOnce(source,
+    'children:ye?"还没有找到 WeGame，请先选择 WeGame 的位置，再通过它启动英雄联盟。":"通过 WeGame 启动英雄联盟并登录到大厅，连上后这里会自动进入房间。"',
+    'children:"可直接打开腾讯登录窗口，无需先打开 WeGame。登录并进入大厅后会自动连接。"', 'client description')
+  source = replaceOnce(source,
+    'ye?s.jsx("button",{type:"button",className:"lb-btn lb-btn-gold",disabled:y,onClick:b,children:y?"正在处理…":"选择 WeGame 位置"}):s.jsx("button",{type:"button",className:"lb-btn lb-btn-gold",disabled:y,onClick:x,children:y?"正在启动…":"启动客户端"})',
+    's.jsxs("div",{style:{display:"flex",flexWrap:"wrap",gap:8},children:[' +
+    's.jsx("button",{type:"button",className:"lb-btn lb-btn-gold",disabled:y,onClick:launchLeagueClient,children:"直接启动客户端"}),' +
+    's.jsx("button",{type:"button",className:"lb-btn",disabled:y,onClick:ye?b:x,children:ye?"选择 WeGame 位置":"启动 WeGame"})]})',
+    'client buttons')
   source = replaceOnce(source, '未连接时首屏可一键启动 WeGame，登录英雄联盟后自动连上。', '未连接时可直接启动客户端，也可启动 WeGame。', 'settings hint')
 
-  const nextCallback = String.raw`},[Ne,re,V]),launchLeagueClient=o.useCallback(async()=>{if(!(!Ne||typeof Ne.launchLeagueClient!="function"||re)){Ie(!0);try{const E=await Ne.launchLeagueClient();if(E&&E.ok)V("已请求直接启动英雄联盟客户端，登录后会自动连接");else{const F=E&&E.known;V((F&&F.title?F.title+"：":"")+(E&&E.error||"启动英雄联盟客户端失败"))}}catch(E){V(E&&E.message||"启动英雄联盟客户端失败")}finally{Ie(!1)}}},[Ne,re,V]),_=o.useCallback(async()=>{if(!(!Ne||typeof Ne.chooseWeGamePath!="function"||re))`
-  const oldCallback = '},[Ne,re,V]),_=o.useCallback(async()=>{if(!(!Ne||typeof Ne.chooseWeGamePath!="function"||re))'
-  source = replaceOnce(source, oldCallback, nextCallback, 'renderer launch callback')
+  const callback = `launchLeagueClient=p.useCallback(async()=>{
+    if(pe)return;
+    if(typeof Ce?.launchLeagueClient!=="function"){ge("客户端启动服务尚未初始化");return}
+    Le(true);
+    try{
+      const result=await Ce.launchLeagueClient();
+      ge(result?.ok?"已请求直接启动英雄联盟客户端，登录后会自动连接":result?.error||"启动英雄联盟客户端失败");
+    }catch(error){ge(error?.message||"启动英雄联盟客户端失败")}finally{Le(false)}
+  },[Ce,pe,ge]),`
+  const next = 'Mn=p.useCallback(async()=>{if(!(!Ce||typeof Ce.chooseWeGamePath'
+  source = replaceOnce(source, next, callback + next, 'renderer launch callback')
   source = replaceOnce(
     source,
-    'onLaunchWeGame:Me,onChooseWeGamePath:_,onRefreshGameInfo:Pe}),[me,re,Me,_,Pe]',
-    'onLaunchWeGame:Me,onLaunchLeagueClient:launchLeagueClient,onChooseWeGamePath:_,onRefreshGameInfo:Pe}),[me,re,Me,launchLeagueClient,_,Pe]',
+    'onLaunchWeGame:ps,onChooseWeGamePath:Mn,onRefreshGameInfo:fs}),[Fe,pe,ps,Mn,fs]',
+    'onLaunchWeGame:ps,onLaunchLeagueClient:launchLeagueClient,onChooseWeGamePath:Mn,onRefreshGameInfo:fs}),[Fe,pe,ps,launchLeagueClient,Mn,fs]',
     'renderer context provider'
   )
   return source
@@ -263,7 +269,7 @@ const files = [
   ['core/game/wegame.js', patchCore],
   ['electron/main.js', patchMain],
   ['electron/preload.js', patchPreload],
-  ['dist/assets/main-CNdxH83d.js', patchRenderer],
+  ['dist/assets/main-DuCZEVkP.js', patchRenderer],
 ]
 
 for (const [filename, patch] of files) {
